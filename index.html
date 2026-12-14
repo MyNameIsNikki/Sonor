@@ -1815,7 +1815,7 @@
           <div class="side-tip-title">✦ Горячие клавиши</div>
           <p>Space — пауза · ← → — перемотка · ↑ ↓ — громкость · M — звук · S — перемешать · R — повтор · Ctrl+F — поиск</p>
         </div>
-        <div class="side-version">SONOR 1.9.2 · DESKTOP</div>
+        <div class="side-version">SONOR 1.9.3 · DESKTOP</div>
       </div>
     </aside>
 
@@ -4014,7 +4014,13 @@
   }
 
   document.querySelectorAll("[data-view]").forEach(function (btn) {
-    btn.addEventListener("click", function () { showView(btn.dataset.view); });
+    btn.addEventListener("click", function () {
+      // Клик по «Библиотеке» всегда возвращает к полному списку, даже если
+      // открыта коллекция. openCollection вызывает showView напрямую и
+      // по-прежнему может показать нужную коллекцию.
+      if (btn.dataset.view === "library") activeCollectionId = null;
+      showView(btn.dataset.view);
+    });
   });
 
   $("btn-back").addEventListener("click", function () {
@@ -4930,6 +4936,10 @@
   audio.addEventListener("pause", setPlayIcon);
   audio.addEventListener("playing", function () {
     errorSkips = 0;
+    // Успешное воспроизведение сбрасывает флаг повтора: если ссылка снова
+    // протухнет в этом же сеансе, её нужно запросить заново.
+    var t = tracks[current];
+    if (t) t._retried = false;
     recordPlay();
     setPlayIcon();
   });
@@ -5092,10 +5102,20 @@
   // ---------- Hero actions ----------
   $("hero-play").addEventListener("click", function () {
     if (!filtered.length) return;
-    if (tracks[current] && filtered.indexOf(tracks[current]) !== -1 && !audio.paused) {
+    var t = tracks[current];
+    var inQueue = t && filtered.indexOf(t) !== -1;
+    if (inQueue && !audio.paused) {
       playRequest++;
       audio.pause();
       updateNowPlaying();
+      return;
+    }
+    // Трек уже выбран и стоит на паузе — продолжаем его, а не начинаем
+    // очередь заново с первого результата.
+    if (inQueue && audio.src) {
+      audio.play().catch(function () {
+        playTrack(t);
+      });
       return;
     }
     playTrack(filtered[0]);

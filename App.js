@@ -917,6 +917,9 @@ export default function App() {
       return false;
     }
 
+    // Защита от гонки: очередь могла измениться, пока выбирали трек.
+    if (nextIndex < 0 || !queue[nextIndex]) return false;
+
     return handlePlayTrack(queue[nextIndex]);
   };
 
@@ -1228,7 +1231,7 @@ export default function App() {
           <View style={styles.header}>
             <Text style={styles.appTitle}>🎧 SONOR</Text>
             <Text style={styles.subtitle}>VK • Яндекс • Spotify • Audius</Text>
-            <Text style={styles.version}>MOBILE 1.9.2 · TOKEN HELP</Text>
+            <Text style={styles.version}>MOBILE 1.9.3 · BUG FIXES</Text>
           </View>
 
           <View style={styles.statsRow}>
