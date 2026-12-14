@@ -20,6 +20,7 @@ const INVOKE_CHANNELS = new Set([
   'save-library',
   'import-music',
   'import-link',
+  'youtube-import',
   'get-saved-services',
   'sync-saved',
   'resolve-track-url',

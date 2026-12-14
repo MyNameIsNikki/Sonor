@@ -1009,7 +1009,7 @@ export default function App() {
     const nextTracks = tracks.filter(
       (track) =>
         !(
-          track.source === 'link' &&
+          (track.source === 'link' || track.source === 'youtube') &&
           ((track.origin && collectionIds.has(track.origin)) || importedIds.has(track.id))
         )
     );
@@ -1231,7 +1231,7 @@ export default function App() {
           <View style={styles.header}>
             <Text style={styles.appTitle}>🎧 SONOR</Text>
             <Text style={styles.subtitle}>VK • Яндекс • Spotify • Audius</Text>
-            <Text style={styles.version}>MOBILE 1.9.3 · BUG FIXES</Text>
+            <Text style={styles.version}>MOBILE 1.10.0 · YOUTUBE OFFLINE</Text>
           </View>
 
           <View style={styles.statsRow}>

@@ -1125,6 +1125,17 @@
     font-size: 11.5px;
   }
   .link-input:focus { border-color: rgba(34, 211, 238, .45); }
+  .yt-limit {
+    height: 34px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    outline: 0;
+    background: #081218;
+    color: var(--text);
+    font-size: 11.5px;
+  }
+  .yt-limit:focus { border-color: rgba(34, 211, 238, .45); }
 
   .dropzone {
     display: flex;
@@ -1815,7 +1826,7 @@
           <div class="side-tip-title">✦ Горячие клавиши</div>
           <p>Space — пауза · ← → — перемотка · ↑ ↓ — громкость · M — звук · S — перемешать · R — повтор · Ctrl+F — поиск</p>
         </div>
-        <div class="side-version">SONOR 1.9.3 · DESKTOP</div>
+        <div class="side-version">SONOR 1.10.0 · DESKTOP</div>
       </div>
     </aside>
 
@@ -2150,6 +2161,23 @@
             <div class="card-status" id="sp-status"></div>
             <div class="saved-note" id="sp-saved"></div>
           </div>
+        </div>
+
+        <div class="link-card yt-card">
+          <div class="link-copy">
+            <b>YouTube</b>
+            <span>Ссылка на плейлист или видео — Sonor скачает музыку и обложки, чтобы слушать без интернета</span>
+          </div>
+          <input class="link-input" id="yt-url" type="text" placeholder="https://www.youtube.com/playlist?list=…" autocomplete="off" spellcheck="false">
+          <select class="yt-limit" id="yt-limit" title="Сколько треков скачать">
+            <option value="10">10 треков</option>
+            <option value="25">25 треков</option>
+            <option value="50" selected>50 треков</option>
+            <option value="100">100 треков</option>
+            <option value="250">250 треков</option>
+          </select>
+          <button class="btn primary" id="yt-import">Скачать</button>
+          <div class="card-status" id="yt-status" style="flex-basis:100%;margin-top:0"></div>
         </div>
 
         <div class="link-card">
@@ -4645,6 +4673,83 @@
       });
   }
 
+  // Общее применение импорта по ссылке: заменяем прежнюю коллекцию того же
+  // источника, а совпадающие треки обновляем на месте.
+  function applyLinkedImport(result, source) {
+    var linkCollections = result.collections || [];
+    var ids = linkCollections.map(function (c) { return c.id; }).filter(Boolean);
+    var currentTrack = tracks[current] || null;
+    var incoming = [];
+    var incomingById = Object.create(null);
+
+    (result.tracks || []).forEach(function (t) {
+      if (!t || !t.id || incomingById[t.id]) return;
+      incomingById[t.id] = true;
+      incoming.push(t);
+    });
+
+    // Текущий трек исчезнет вместе со старой коллекцией — его нельзя
+    // оставлять играть, иначе current начнёт указывать на чужой трек.
+    var replacesCurrent = !!(
+      currentTrack &&
+      currentTrack.source === source &&
+      ((currentTrack.origin && ids.indexOf(currentTrack.origin) !== -1) ||
+        incomingById[currentTrack.id])
+    );
+
+    tracks = tracks.filter(function (t) {
+      if (t.source !== source) return true;
+      if (t.origin && ids.indexOf(t.origin) !== -1) return false;
+      return !incomingById[t.id];
+    });
+    collections = collections.filter(function (c) { return ids.indexOf(c.id) === -1; });
+
+    incoming.forEach(function (t) {
+      var existing = null;
+      for (var i = 0; i < tracks.length; i++) {
+        if (tracks[i].id === t.id) { existing = tracks[i]; break; }
+      }
+      if (existing) {
+        // Тот же трек уже есть в другой коллекции — обновляем его, а не
+        // добавляем второй экземпляр с тем же id.
+        if (t.title) existing.title = t.title;
+        if (t.artist) existing.artist = t.artist;
+        if (t.album) existing.album = t.album;
+        if (t.duration) existing.duration = t.duration;
+        if (t.image) existing.image = t.image;
+        if (t.path) existing.path = t.path;
+        if (t.url) {
+          existing.url = t.url;
+          existing.src = t.url;
+        } else if (!existing.src) {
+          existing.src = existing.url || null;
+        }
+        return;
+      }
+      t.src = t.url || t.src || null;
+      tracks.push(t);
+    });
+
+    var seenCollections = Object.create(null);
+    linkCollections.forEach(function (c) {
+      if (!c || !c.id || seenCollections[c.id]) return;
+      seenCollections[c.id] = true;
+      collections.push(c);
+    });
+
+    if (replacesCurrent) {
+      playRequest++;
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+      current = -1;
+      updateNowPlaying();
+    } else {
+      current = currentTrack ? tracks.indexOf(currentTrack) : -1;
+      if (current < 0) current = -1;
+    }
+  }
+
   function importLink() {
     var url = ($("link-url").value || "").trim();
     if (!url) { setStatus("link-status", "Вставьте ссылку", "err"); return; }
@@ -4657,78 +4762,7 @@
 
     ipc.invoke("import-link", { url: url })
       .then(function (result) {
-        var linkCollections = result.collections || [];
-        var ids = linkCollections.map(function (c) { return c.id; }).filter(Boolean);
-        var currentTrack = tracks[current] || null;
-        var incoming = [];
-        var incomingById = Object.create(null);
-
-        (result.tracks || []).forEach(function (t) {
-          if (!t || !t.id || incomingById[t.id]) return;
-          incomingById[t.id] = true;
-          incoming.push(t);
-        });
-
-        // Текущий трек исчезнет вместе со старой коллекцией — его нельзя
-        // оставлять играть, иначе current начнёт указывать на чужой трек.
-        var replacesCurrent = !!(
-          currentTrack &&
-          currentTrack.source === "link" &&
-          ((currentTrack.origin && ids.indexOf(currentTrack.origin) !== -1) ||
-            incomingById[currentTrack.id])
-        );
-
-        tracks = tracks.filter(function (t) {
-          if (t.source !== "link") return true;
-          if (t.origin && ids.indexOf(t.origin) !== -1) return false;
-          return !incomingById[t.id];
-        });
-        collections = collections.filter(function (c) { return ids.indexOf(c.id) === -1; });
-
-        incoming.forEach(function (t) {
-          var existing = null;
-          for (var i = 0; i < tracks.length; i++) {
-            if (tracks[i].id === t.id) { existing = tracks[i]; break; }
-          }
-          if (existing) {
-            // Тот же трек уже есть в другой коллекции — обновляем его, а не
-            // добавляем второй экземпляр с тем же id.
-            if (t.title) existing.title = t.title;
-            if (t.artist) existing.artist = t.artist;
-            if (t.album) existing.album = t.album;
-            if (t.duration) existing.duration = t.duration;
-            if (t.image) existing.image = t.image;
-            if (t.url) {
-              existing.url = t.url;
-              existing.src = t.url;
-            } else if (!existing.src) {
-              existing.src = existing.url || null;
-            }
-            return;
-          }
-          t.src = t.url || t.src || null;
-          tracks.push(t);
-        });
-
-        var seenCollections = Object.create(null);
-        linkCollections.forEach(function (c) {
-          if (!c || !c.id || seenCollections[c.id]) return;
-          seenCollections[c.id] = true;
-          collections.push(c);
-        });
-
-        if (replacesCurrent) {
-          playRequest++;
-          audio.pause();
-          audio.removeAttribute("src");
-          audio.load();
-          current = -1;
-          updateNowPlaying();
-        } else {
-          current = currentTrack ? tracks.indexOf(currentTrack) : -1;
-          if (current < 0) current = -1;
-        }
-
+        applyLinkedImport(result, "link");
         renderAll();
         scheduleSave();
         $("link-url").value = "";
@@ -4743,6 +4777,37 @@
       .then(function () {
         button.disabled = false;
         delete importStatus.link;
+      });
+  }
+
+  function importYouTube() {
+    var url = ($("yt-url").value || "").trim();
+    if (!url) { setStatus("yt-status", "Вставьте ссылку на плейлист или видео", "err"); return; }
+    if (!ipc) { setStatus("yt-status", "Импорт доступен только в приложении", "err"); return; }
+
+    var button = $("yt-import");
+    var limit = Number($("yt-limit").value) || 50;
+    button.disabled = true;
+    importStatus.youtube = "yt-status";
+    setStatus("yt-status", '<span class="spin"></span> Получаем список треков…');
+
+    ipc.invoke("youtube-import", { url: url, limit: limit })
+      .then(function (result) {
+        applyLinkedImport(result, "youtube");
+        renderAll();
+        scheduleSave();
+        $("yt-url").value = "";
+        var stats = result.stats || { tracks: (result.tracks || []).length };
+        setStatus("yt-status", statsText(stats), "ok");
+        toast("С YouTube скачано: " + stats.tracks + " " + plural(stats.tracks, "трек", "трека", "треков"));
+        (result.warnings || []).slice(0, 2).forEach(function (warning) { toast(warning); });
+      })
+      .catch(function (err) {
+        setStatus("yt-status", esc(err && err.message ? err.message : err), "err");
+      })
+      .then(function () {
+        button.disabled = false;
+        delete importStatus.youtube;
       });
   }
 
@@ -4776,6 +4841,7 @@
     checkToken("spotify", "sp-token", "sp-status", this);
   });
   $("link-import").addEventListener("click", importLink);
+  $("yt-import").addEventListener("click", importYouTube);
   $("sync-saved").addEventListener("click", function () { syncSaved(true); });
 
   $("oauth-settings-toggle").addEventListener("click", function () {

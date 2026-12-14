@@ -20,6 +20,7 @@ import {
   importPublicLink
 } from '../services/musicImport';
 import { pickPlaylistFiles } from '../services/playlistImportMobile';
+import { importYouTubePlaylist } from '../services/youtubeMobile';
 import {
   YANDEX_APPS_URL,
   YANDEX_DEVICE_URL,
@@ -96,6 +97,9 @@ const MusicImporter = ({
   const [remember, setRemember] = useState(true);
   const [linkUrl, setLinkUrl] = useState('');
   const [importingLink, setImportingLink] = useState(false);
+  const [ytUrl, setYtUrl] = useState('');
+  const [ytLimit, setYtLimit] = useState(50);
+  const [importingYoutube, setImportingYoutube] = useState(false);
   const [importingPlaylist, setImportingPlaylist] = useState(false);
   const [tokens, setTokens] = useState({
     vk: '',
@@ -202,6 +206,37 @@ const MusicImporter = ({
       Alert.alert('Ошибка импорта по ссылке', error.message || 'Проверьте ссылку и подключение к интернету.');
     } finally {
       setImportingLink(false);
+      setProgress('');
+    }
+  };
+
+  const handleYoutubeImport = async () => {
+    const value = ytUrl.trim();
+    if (!value) {
+      Alert.alert('Вставьте ссылку YouTube', 'Подойдёт ссылка на плейлист или на отдельное видео.');
+      return;
+    }
+    setImportingYoutube(true);
+    setProgress('Читаем YouTube…');
+    try {
+      const result = await importYouTubePlaylist(value, {
+        limit: ytLimit,
+        onProgress: (update) => {
+          if (update && update.message) setProgress(update.message);
+        }
+      });
+      if (!result || !result.tracks || !result.tracks.length) {
+        throw new Error('Не удалось скачать ни одного трека');
+      }
+      setYtUrl('');
+      onLinkComplete(result);
+    } catch (error) {
+      Alert.alert(
+        'Ошибка импорта с YouTube',
+        error.message || 'Проверьте ссылку и подключение к интернету.'
+      );
+    } finally {
+      setImportingYoutube(false);
       setProgress('');
     }
   };
@@ -669,6 +704,54 @@ const MusicImporter = ({
 
       <View style={styles.divider} />
 
+      <Text style={styles.linkTitle}>YouTube — слушать без интернета</Text>
+      <Text style={styles.linkHint}>
+        Ссылка на плейлист или видео. Sonor скачает аудио и обложки в память телефона — интернет
+        для прослушивания больше не нужен.
+      </Text>
+      <View style={styles.linkRow}>
+        <TextInput
+          style={styles.linkInput}
+          placeholder="https://www.youtube.com/playlist?list=…"
+          placeholderTextColor="#6f95a6"
+          value={ytUrl}
+          onChangeText={setYtUrl}
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+        <TouchableOpacity
+          style={[styles.linkBtn, importingYoutube && styles.importing]}
+          onPress={handleYoutubeImport}
+          disabled={importingYoutube}
+          activeOpacity={0.82}
+        >
+          {importingYoutube ? (
+            <ActivityIndicator color="#041e27" size="small" />
+          ) : (
+            <Text style={styles.linkBtnText}>Скачать</Text>
+          )}
+        </TouchableOpacity>
+      </View>
+      <View style={styles.ytLimits}>
+        {[10, 25, 50, 100, 250].map((value) => (
+          <TouchableOpacity
+            key={value}
+            style={[styles.ytLimit, ytLimit === value && styles.ytLimitActive]}
+            onPress={() => setYtLimit(value)}
+            disabled={importingYoutube}
+            activeOpacity={0.8}
+          >
+            <Text style={[styles.ytLimitText, ytLimit === value && styles.ytLimitTextActive]}>
+              {value}
+            </Text>
+          </TouchableOpacity>
+        ))}
+        <Text style={styles.ytLimitHint}>треков</Text>
+      </View>
+      {importingYoutube && <Text style={styles.linkProgress}>{progress || 'Скачиваем…'}</Text>}
+
+      <View style={styles.divider} />
+
       <Text style={styles.linkTitle}>Перенос плейлиста из VK / Яндекса</Text>
       <Text style={styles.linkHint}>
         M3U, M3U8, PLS, XSPF, CSV или JSON с прямыми аудиоссылками. Можно выбрать сразу несколько файлов.
@@ -1036,6 +1119,19 @@ const styles = StyleSheet.create({
   },
   linkBtnText: { color: '#041e27', fontSize: 12, fontWeight: '800' },
   linkProgress: { fontSize: 10.5, color: '#8fb2c2', marginTop: 7 },
+  ytLimits: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, flexWrap: 'wrap' },
+  ytLimit: {
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(34, 211, 238, 0.25)',
+    backgroundColor: 'rgba(0, 0, 0, 0.18)'
+  },
+  ytLimitActive: { borderColor: '#22d3ee', backgroundColor: 'rgba(34, 211, 238, 0.14)' },
+  ytLimitText: { color: '#8fb2c2', fontSize: 11, fontWeight: '700' },
+  ytLimitTextActive: { color: '#22d3ee' },
+  ytLimitHint: { color: '#6f95a6', fontSize: 10.5, marginLeft: 2 },
   playlistButton: {
     paddingVertical: 12,
     paddingHorizontal: 14,

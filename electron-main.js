@@ -1,10 +1,12 @@
-const { app, BrowserWindow, ipcMain, Menu, screen, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, screen, shell, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const { pathToFileURL } = require('url');
 const { importService, importPublicLink, resolveYandexStream, resolveSpotifyPreview, checkToken } = require('./src/services/importers');
 const { searchFreeMusic, resolveAudiusStream, downloadFreeTrack } = require('./src/services/freeMusic');
 const { importPlaylistFile } = require('./src/services/playlistImport');
+const youtube = require('./src/services/youtube');
 const tokenStore = require('./src/services/tokenStore');
 const oauth = require('./src/services/oauth');
 const libraryStore = require('./src/services/libraryStore');
@@ -203,6 +205,15 @@ function migrateLegacyData() {
 
 app.whenReady().then(() => {
   migrateLegacyData();
+  // Сетевой стек Chromium лучше проходит проверки YouTube, чем Node fetch.
+  youtube.setFetch(function (url, init) {
+    return net.fetch(url, init).then(function (response) {
+      if (response.ok) return response;
+      return fetch(url, init);
+    }, function () {
+      return fetch(url, init);
+    });
+  });
   const storedTokens = tokenStore.loadTokens();
   Object.keys(storedTokens).forEach(function (service) {
     if (storedTokens[service]) importTokens.set(service, storedTokens[service]);
@@ -664,6 +675,225 @@ ipcMain.handle('import-link', async (event, payload) => {
   return importPublicLink(link, function (progress) {
     reportProgress(event, progress);
   });
+});
+
+// ---------- YouTube: скачивание плейлиста для офлайн-прослушивания ----------
+const YOUTUBE_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
+  '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const YOUTUBE_MAX_BYTES = 300 * 1024 * 1024;
+
+function safeFileName(value, fallback) {
+  const name = String(value || '')
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/g, '');
+  return (name || fallback).slice(0, 120);
+}
+
+function youtubeRoot() {
+  return path.join(app.getPath('music'), 'Sonor', 'YouTube');
+}
+
+function formatBytes(bytes) {
+  const size = Number(bytes) || 0;
+  if (size < 1024) return size + ' Б';
+  if (size < 1024 * 1024) return (size / 1024).toFixed(1) + ' КБ';
+  return (size / (1024 * 1024)).toFixed(1) + ' МБ';
+}
+
+async function downloadFile(url, destination, timeoutMs, options) {
+  const settings = options || {};
+  const headers = Object.assign({ accept: '*/*' },
+    settings.httpHeaders || { 'user-agent': YOUTUBE_UA });
+  const timeout = timeoutMs || 180000;
+  let data = null;
+  if (settings.chunked) {
+    // Invidious: нужен явный Range. Проверяем размер и качаем одним куском.
+    const probe = await fetch(url, {
+      headers: Object.assign({}, headers, { range: 'bytes=0-0' }),
+      signal: AbortSignal.timeout(30000)
+    });
+    if (probe.status !== 206) throw new Error('сервер вернул ' + probe.status);
+    const range = probe.headers.get('content-range') || '';
+    const match = /bytes\s+\d+-\d+\/(\d+)/i.exec(range);
+    const expected = match ? Number(match[1]) : 0;
+    if (probe.body) {
+      try { await probe.body.cancel(); } catch (err) { /* тело уже прочитано */ }
+    }
+    if (!expected) throw new Error('не удалось определить размер файла');
+    if (expected > YOUTUBE_MAX_BYTES) throw new Error('файл слишком большой');
+    const response = await fetch(url, {
+      headers: Object.assign({}, headers, { range: 'bytes=0-' + (expected - 1) }),
+      signal: AbortSignal.timeout(timeout)
+    });
+    if (response.status !== 206) throw new Error('сервер вернул ' + response.status);
+    data = Buffer.from(await response.arrayBuffer());
+    if (data.length !== expected) throw new Error('файл скачался не полностью');
+  } else {
+    // googlevideo: качаем через сетевой стек Chromium — у него тот же
+    // TLS-отпечаток, что у браузера, и ссылка не упирается в 403.
+    const response = await net.fetch(url, {
+      headers: headers,
+      signal: AbortSignal.timeout(timeout)
+    });
+    if (!response.ok) throw new Error('сервер вернул ' + response.status);
+    const length = Number(response.headers.get('content-length')) || 0;
+    if (length > YOUTUBE_MAX_BYTES) throw new Error('файл слишком большой');
+    data = Buffer.from(await response.arrayBuffer());
+  }
+  if (!data.length) throw new Error('пустой файл');
+  await fs.promises.mkdir(path.dirname(destination), { recursive: true });
+  await fs.promises.writeFile(destination, data);
+  return data.length;
+}
+
+async function saveYouTubeCover(imageUrl, videoId) {
+  if (!imageUrl || !/^https?:/i.test(String(imageUrl))) return null;
+  const dir = coversDir();
+  const file = path.join(dir, 'yt_' + safeFileName(videoId, 'video').slice(0, 20) + '.jpg');
+  try {
+    await fs.promises.access(file);
+    return file;
+  } catch (err) { /* скачиваем */ }
+  try {
+    await fs.promises.mkdir(dir, { recursive: true });
+    const response = await fetch(imageUrl, {
+      headers: { 'user-agent': YOUTUBE_UA },
+      signal: AbortSignal.timeout(20000)
+    });
+    if (!response.ok) return null;
+    const data = Buffer.from(await response.arrayBuffer());
+    if (!data.length || data.length > 8 * 1024 * 1024) return null;
+    await fs.promises.writeFile(file, data);
+    return file;
+  } catch (err) {
+    return null;
+  }
+}
+
+ipcMain.handle('youtube-import', async (event, payload) => {
+  const link = payload && payload.url;
+  const limit = youtube.normalizeLimit(payload && payload.limit);
+  const warnings = [];
+  const tracks = [];
+
+  const result = await youtube.inspectLink(link, {
+    limit: limit,
+    onProgress: function (progress) {
+      reportProgress(event, {
+        service: 'youtube',
+        message: progress.message || 'Читаем YouTube…'
+      });
+    }
+  });
+
+  const collection = result.collection;
+  const folder = collection.type === 'playlist' && collection.id.indexOf('youtube_video_') !== 0
+    ? safeFileName(collection.title, 'YouTube')
+    : '';
+  const directory = folder ? path.join(youtubeRoot(), folder) : youtubeRoot();
+  const total = result.videos.length;
+  const padding = total >= 100 ? 3 : 2;
+
+  for (let i = 0; i < result.videos.length; i++) {
+    const video = result.videos[i];
+    const label = (video.artist ? video.artist + ' — ' : '') + video.title;
+    reportProgress(event, {
+      service: 'youtube',
+      message: 'Скачиваем ' + (i + 1) + ' из ' + total + ': ' + video.title,
+      loaded: (i + 1) + '/' + total
+    });
+
+    try {
+      let info = (result.audio && total === 1)
+        ? result.audio
+        : await youtube.resolveAudio(video.videoId, { metadata: video });
+      const base = path.join(directory, safeFileName(
+        String(i + 1).padStart(padding, '0') + ' - ' + label,
+        'track-' + (i + 1)
+      ));
+
+      let audioFile = null;
+      const extensions = ['m4a', 'webm', 'mp3'];
+      for (let e = 0; e < extensions.length && !audioFile; e++) {
+        const candidate = base + '.' + extensions[e];
+        try {
+          const stat = await fs.promises.stat(candidate);
+          if (stat.isFile() && stat.size > 0) audioFile = candidate;
+        } catch (err) { /* нет файла */ }
+      }
+
+      if (!audioFile) {
+        let target = base + '.' + (info.extension || 'm4a');
+        try {
+          await downloadFile(info.audioUrl, target, 240000, {
+            httpHeaders: info.httpHeaders,
+            chunked: info.chunked
+          });
+          audioFile = target;
+        } catch (firstError) {
+          if (info.chunked) throw firstError;
+          // Прямая ссылка googlevideo могла протухнуть или потребовать вход.
+          // Повторяем через Invidious-прокси, который отдаёт файл частями.
+          const fallback = await youtube.resolveAudio(video.videoId, {
+            forceInvidious: true,
+            metadata: video
+          });
+          target = base + '.' + (fallback.extension || 'm4a');
+          await downloadFile(fallback.audioUrl, target, 240000, {
+            httpHeaders: fallback.httpHeaders,
+            chunked: fallback.chunked
+          });
+          info = fallback;
+          audioFile = target;
+        }
+      }
+
+      const coverFile = await saveYouTubeCover(info.image || video.image, video.videoId);
+      const duration = Math.round(Number(info.duration || video.duration) || 0);
+      tracks.push({
+        id: video.id,
+        externalId: video.videoId,
+        title: info.title || video.title,
+        artist: info.artist || video.artist || 'YouTube',
+        album: collection.title || '',
+        duration: duration,
+        url: pathToFileURL(audioFile).href,
+        path: audioFile,
+        image: coverFile ? pathToFileURL(coverFile).href : (video.image || null),
+        source: 'youtube',
+        provider: 'youtube',
+        origin: collection.id
+      });
+    } catch (err) {
+      const reason = err && err.message ? err.message : String(err);
+      warnings.push('«' + video.title + '»: ' + reason);
+    }
+  }
+
+  if (!tracks.length) {
+    const detail = warnings.length ? ' Причина: ' + warnings[0] : '';
+    throw new Error('Не удалось скачать ни один трек.' + detail);
+  }
+
+  const savedCollection = {
+    id: collection.id,
+    source: 'youtube',
+    type: 'playlist',
+    title: collection.title,
+    subtitle: 'YouTube · ' + tracks.length + ' ' + youtube.pluralTracks(tracks.length),
+    image: collection.image || tracks[0].image || null,
+    trackIds: tracks.map(function (track) { return track.id; })
+  };
+
+  return {
+    ok: true,
+    tracks: tracks,
+    collections: [savedCollection],
+    stats: { tracks: tracks.length },
+    warnings: warnings.slice(0, 20)
+  };
 });
 
 ipcMain.handle('get-saved-services', async () => {

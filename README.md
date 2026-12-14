@@ -19,6 +19,7 @@
 - 🔐 **Безопасный вход через OAuth**: Яндекс Device Flow на ПК и телефоне, VK и Spotify в браузере с вашим Client ID; пароль вводится только на сайте сервиса, токен хранится зашифрованно
 - ❓ **Подсказки «Где взять токен?»** рядом с ручным вводом на ПК и телефоне: пошаговая инструкция, ссылка на сайт сервиса и предупреждение о сроках действия токена
 - 🔓 Добавление **без токена** по публичной ссылке: Spotify, Яндекс Музыка, M3U/M3U8, PLS, XSPF и прямые аудиоссылки
+- ▶️ **YouTube офлайн**: вставьте ссылку на плейлист или видео — Sonor скачает музыку на устройство, подставит обложки и названия, и треки будут играть без интернета (ПК и телефон)
 - 📦 **Перенос плейлистов** из других сервисов и плееров: импорт M3U/M3U8/PLS/XSPF/CSV/JSON с прямыми аудиоссылками или локальными файлами
 - 🌐 Раздел **«Свободная музыка»**: легальные каталоги Audius, ccMixter и Internet Archive — прослушивание и скачивание треков с открытыми лицензиями прямо в библиотеку
 - 🔐 Опциональное запоминание токенов в зашифрованном хранилище, проверка токена и автоматическое обновление библиотеки при запуске
@@ -49,9 +50,9 @@
 
 | Платформа | Файл | Где взять |
 |---|---|---|
-| Windows (установщик) | `Sonor-Setup-1.9.3.exe` | [GitHub Releases](https://github.com/MyNameIsNikki/Sonor/releases/latest) или папка `release/` после сборки |
-| Windows (портативная) | `Sonor-Music-Player-1.9.3-win.zip` | [GitHub Releases](https://github.com/MyNameIsNikki/Sonor/releases/latest) или папка `release/` |
-| Android (APK) | `Sonor-1.9.3.apk` | [GitHub Releases](https://github.com/MyNameIsNikki/Sonor/releases/latest) или артефакт workflow **Build Android APK** |
+| Windows (установщик) | `Sonor-Setup-1.10.0.exe` | [GitHub Releases](https://github.com/MyNameIsNikki/Sonor/releases/latest) или папка `release/` после сборки |
+| Windows (портативная) | `Sonor-Music-Player-1.10.0-win.zip` | [GitHub Releases](https://github.com/MyNameIsNikki/Sonor/releases/latest) или папка `release/` |
+| Android (APK) | `Sonor-1.10.0.apk` | [GitHub Releases](https://github.com/MyNameIsNikki/Sonor/releases/latest) или артефакт workflow **Build Android APK** |
 | iOS | `.ipa` | только через EAS Build (нужен Apple Developer) |
 
 > Для телефонов собирается **APK** (Android) — формат установочного файла для мобильных. `.exe` — это формат Windows, на телефоне он не запускается.
@@ -67,7 +68,7 @@
 
 ```bash
 npm install --legacy-peer-deps
-npm test               # юнит-тесты (41 тест: парсеры, санитайзеры, импортёры, тексты)
+npm test               # юнит-тесты (48 тестов: парсеры, санитайзеры, импортёры, YouTube, тексты)
 npm start              # Expo dev server (телефон / веб)
 npm run start:desktop  # Electron-приложение на компьютере
 ```
@@ -92,8 +93,8 @@ npm run build:windows
 
 Результат:
 
-- `release/Sonor-Setup-1.9.3.exe` — установщик с выбором папки, ярлыками на рабочем столе и в меню «Пуск»
-- `release/Sonor Music Player-1.9.3-win.zip` — портативная версия
+- `release/Sonor-Setup-1.10.0.exe` — установщик с выбором папки, ярлыками на рабочем столе и в меню «Пуск»
+- `release/Sonor Music Player-1.10.0-win.zip` — портативная версия
 - `release/win-unpacked/` — распакованное приложение
 
 Сборка не подписывается сертификатом (в конфиге `signAndEditExecutable: false`), поэтому Windows SmartScreen может показать предупреждение «Неизвестный издатель» — это нормально для неподписанных сборок. В метаданных файлов и установщика издатель указан как **ANV**; чтобы Windows показывала имя издателя без предупреждения, нужен платный сертификат подписи кода.
